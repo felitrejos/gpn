@@ -26,9 +26,10 @@
 // 1Password is not filling, or `revealAfter` seconds without progress (an
 // Authenticator push, a banner, anything this cannot recognise).
 //
-// Two Entra ID pages that only ask "continue?" are answered automatically:
-// "Stay signed in?" gets Yes, so the next sign-in can be silent too, and
-// "Pick an account" with exactly one account picks it. Each is tried at most
+// Three pages that only ask "continue?" are answered automatically: Entra's
+// "Stay signed in?" gets Yes, so the next sign-in can be silent too, Entra's
+// "Pick an account" with exactly one account picks it, and NetIQ's
+// authentication chain picks the app code. Each is tried at most
 // once per run, only on the fill hosts (login.microsoftonline.com unless
 // configured), and only when its markers match; anything else is left for
 // the person.
@@ -107,8 +108,10 @@ return (() => {
   if (!hosts.includes(location.hostname.toLowerCase().replace(/\.mcas\.ms$/, ''))) return '';
   if (document.getElementById('KmsiCheckboxField') && shown(document.getElementById('idSIButton9')))
     return 'kmsi';
+  const chain = document.querySelector('select[name="nfchn"]');
+  if (chain && shown(chain) && [...chain.options].some(o => /\bapp\b/i.test(o.text))) return 'chain';
   const tiles = [...document.querySelectorAll('#tilesHolder [data-test-id]')]
-    .filter(t => (t.getAttribute('data-test-id') || '').includes('@') && shown(t));
+    .filter(t => /^[^@\s]+@[^@\s]+\.[a-z]+$/i.test(t.getAttribute('data-test-id') || '') && shown(t));
   if (tiles.length === 1) return 'pick';
   if (tiles.length > 1) return 'input';
   return '';
@@ -126,9 +129,19 @@ return (kind => {
     b.click();
     return true;
   }
+  if (kind === 'chain') {
+    const select = document.querySelector('select[name="nfchn"]');
+    const app = select && [...select.options].find(o => /\bapp\b/i.test(o.text));
+    const next = document.getElementById('loginButton2');
+    if (!app || !next) return false;
+    select.value = app.value;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    next.click();
+    return true;
+  }
   if (kind === 'pick') {
     const tiles = [...document.querySelectorAll('#tilesHolder [data-test-id]')]
-      .filter(t => (t.getAttribute('data-test-id') || '').includes('@'));
+      .filter(t => /^[^@\s]+@[^@\s]+\.[a-z]+$/i.test(t.getAttribute('data-test-id') || ''));
     if (tiles.length !== 1) return false;
     tiles[0].click();
     return true;
@@ -221,6 +234,7 @@ let fillFields: KeyValuePairs<String, String> = [
     "passwd": "password",            // Entra
     "Ecom_Password": "password",     // NetIQ
     "otc": "one-time password?attribute=otp",  // Entra: verification code
+    "nffc": "one-time password?attribute=otp", // NetIQ Advanced Authentication: app code
 ]
 let fillNames = fillFields.map { $0.key }
 
@@ -433,6 +447,7 @@ final class Login: NSObject, WKNavigationDelegate, NSWindowDelegate {
     private var revealed = false
     private var revealAt = Date().addingTimeInterval(revealAfter)
     private var answered: Set<String> = []
+    private var reported: Set<String> = []
     private var poll: Timer?
     private var lastHost = ""
     private let window: NSWindow
@@ -472,7 +487,11 @@ final class Login: NSObject, WKNavigationDelegate, NSWindowDelegate {
             self?.revealAt = Date().addingTimeInterval(revealAfter)
         }
         filler?.onHandOff = { [weak self] in self?.reveal("1Password fill stopped") }
-        // Not ordered in: the page loads in a window nobody can see yet.
+        // On screen but transparent: WebKit ignores clicks in a window that was
+        // never ordered in, so the Entra pages could not be answered while hidden.
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.orderFrontRegardless()
         web.load(URLRequest(url: url))
         poll = Timer.scheduledTimer(withTimeInterval: pollEvery, repeats: true) { [weak self] _ in
             self?.inspect()
@@ -497,6 +516,8 @@ final class Login: NSObject, WKNavigationDelegate, NSWindowDelegate {
         guard !done, !revealed else { return }
         revealed = true
         note("showing the window (\(why))")
+        window.alphaValue = 1
+        window.ignoresMouseEvents = false
         NSApp.setActivationPolicy(.regular)
         window.center()
         window.makeKeyAndOrderFront(nil)
@@ -520,6 +541,10 @@ final class Login: NSObject, WKNavigationDelegate, NSWindowDelegate {
             let state = result as? String ?? ""
             if state.hasPrefix("input") {
                 let fields = state.dropFirst("input:".count)
+                let host = self.web.url?.host ?? "?"
+                if self.revealed, self.reported.insert("\(host) \(state)").inserted {
+                    note("page \(host) wants input\(fields.isEmpty ? "" : ": \(fields)")")
+                }
                 self.reveal(fields.isEmpty ? "the page wants input"
                                            : "the page wants input: \(fields)")
                 return
@@ -527,14 +552,14 @@ final class Login: NSObject, WKNavigationDelegate, NSWindowDelegate {
             switch state {
             case "fillable" where self.filler?.active != true:
                 self.reveal("the page wants input")
-            case let kind where (kind == "kmsi" || kind == "pick") && !self.answered.contains(kind):
+            case let kind where ["kmsi", "pick", "chain"].contains(kind) && !self.answered.contains(kind):
                 // Once each per run, so a page that keeps coming back is left
                 // to the person rather than clicked in a loop.
                 self.answered.insert(kind)
                 self.web.callAsyncJavaScript(answerJS, arguments: ["kind": kind, "hosts": fillHosts],
                                              in: nil, in: .defaultClient) { r in
                     guard case .success(let v) = r, (v as? Bool) == true else { return }
-                    note("answered Entra \(kind == "kmsi" ? "\"Stay signed in?\"" : "account picker")")
+                    note("answered \(["kmsi": "Entra \"Stay signed in?\"", "pick": "Entra account picker", "chain": "NetIQ chain: code via app"][kind]!)")
                     self.revealAt = Date().addingTimeInterval(revealAfter)
                 }
             default:

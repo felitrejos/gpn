@@ -108,7 +108,9 @@ Authenticator push, say).
 
 On Microsoft Entra ID it also answers two pages for you: "Stay signed in?"
 gets Yes, so the next connect can be silent too, and "Pick an account" is
-answered when only one account is listed.
+answered when only one account is listed. On NetIQ Advanced Authentication's
+"Select Authentication Chain" it picks the app code and clicks Next, and the
+code is filled from the item's one-time password.
 
 ### Password managers
 

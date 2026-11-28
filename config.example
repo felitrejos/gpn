@@ -56,11 +56,12 @@ OP_AUTOFILL="1"
 # Hosts the fill may happen on, space-separated. Anything else gets nothing.
 # The window knows Entra's own fields and NetIQ Access Manager's (the
 # /nidp/ login page some institutions federate Entra to); add that page's
-# host here if your sign-in goes through one, e.g.
-#   OP_FILL_HOSTS="login.microsoftonline.com login.example.edu"
+# host here if your sign-in goes through one, and NetIQ Advanced
+# Authentication's MFA host if it asks for an app code there, e.g.
+#   OP_FILL_HOSTS="login.microsoftonline.com login.example.edu mfa.example.edu"
 # A host proxied by Defender for Cloud Apps (<host>.mcas.ms) counts as the
-# host it proxies. The "Stay signed in?" and account-picker clicks use this
-# list too.
+# host it proxies. The "Stay signed in?", account-picker and NetIQ chain
+# clicks use this list too.
 OP_FILL_HOSTS="login.microsoftonline.com"
 
 # ---------------------------------------------------------------------------
